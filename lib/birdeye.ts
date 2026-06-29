@@ -6,17 +6,11 @@ const BIRDEYE_BASE = "https://public-api.birdeye.so";
 // Server Component (app/trade/page.tsx). Never reaches the browser.
 const BIRDEYE_KEY = process.env.BIRDEYE_API_KEY || "";
 
-console.log({
-  hasKey: !!BIRDEYE_KEY,
-  first8: BIRDEYE_KEY.slice(0, 8),
-  length: BIRDEYE_KEY.length,
-});
-
 export interface TokenInfo {
   address: string;
   symbol: string;
   name: string;
-decimals: number;
+  decimals: number;
   logoURI?: string;
   price: number;
   priceChange24h: number;
@@ -140,7 +134,10 @@ export async function getOHLCV(
     const from = to - limit * getResolutionSeconds(resolution);
     const data = await proxyFetch("/defi/ohlcv", {
       address,
-      type: resolution,
+      // BirdEye expects interval strings like "1m" / "1H" / "1D", not raw
+      // numbers — sending "60" instead of "1H" is an invalid param and the
+      // request fails, which is why the chart was falling back to demo data.
+      type: getOhlcvType(resolution),
       time_from: from,
       time_to: to,
     });
@@ -167,7 +164,29 @@ export async function getTokenTrades(address: string, limit = 40): Promise<Trade
       offset: 0,
       limit,
     });
-    return data?.data?.items || [];
+    const items = data?.data?.items || [];
+    // BirdEye doesn't guarantee the queried token sits in "base" — it can be
+    // either base or quote depending on the pool. Matching by address (not
+    // just assuming "base") is what fixes prices showing as the OTHER
+    // token's price (e.g. SOL's $73 instead of the actual token's $0.01).
+    return items.map((item: any) => {
+      const isBase = item.base?.address === address;
+      const tokenSide = isBase ? item.base : item.quote;
+      const tokenPrice = tokenSide?.price ?? 0;
+      return {
+        txHash: item.txHash,
+        blockTime: item.blockUnixTime,
+        side: item.side,
+        price: tokenPrice,
+        priceUsd: tokenPrice,
+        volume: Math.abs(tokenSide?.uiAmount ?? 0),
+        volumeUsd: Math.abs((tokenSide?.uiAmount ?? 0) * tokenPrice),
+        from: item.from,
+        to: item.to,
+        source: item.source,
+        maker: item.owner,
+      };
+    });
   } catch (e) {
     console.error("getTokenTrades error:", e);
     return [];
@@ -221,6 +240,15 @@ function getResolutionSeconds(r: string): number {
     "1": 60, "5": 300, "15": 900, "60": 3600, "240": 14400, "1D": 86400,
   };
   return map[r] || 3600;
+}
+
+// Maps our internal resolution codes to BirdEye's actual OHLCV "type" values
+// (1m, 3m, 5m, 15m, 30m, 1H, 2H, 4H, 6H, 8H, 12H, 1D, 3D, 1W, 1M).
+function getOhlcvType(r: string): string {
+  const map: Record<string, string> = {
+    "1": "1m", "5": "5m", "15": "15m", "60": "1H", "240": "4H", "1D": "1D",
+  };
+  return map[r] || "1H";
 }
 
 // Format helpers

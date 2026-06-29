@@ -41,6 +41,19 @@ function fmt(n: number | undefined | null, d = 2) {
   return n.toFixed(d);
 }
 
+// lightweight-charts defaults the price-scale labels to 2 decimals, which
+// rounds any token under $0.01 down to "0.00". Pick enough decimals to
+// actually show the price based on its magnitude.
+function getPriceFormat(price: number): { precision: number; minMove: number } {
+  if (!price || price <= 0) return { precision: 2, minMove: 0.01 };
+  if (price < 0.0000001) return { precision: 12, minMove: 1e-12 };
+  if (price < 0.00001) return { precision: 10, minMove: 1e-10 };
+  if (price < 0.001) return { precision: 8, minMove: 1e-8 };
+  if (price < 1) return { precision: 6, minMove: 1e-6 };
+  if (price < 1000) return { precision: 4, minMove: 0.0001 };
+  return { precision: 2, minMove: 0.01 };
+}
+
 export default function TradingPageClient({ initialTokens }: Props) {
   const params = useSearchParams();
   const [tokens, setTokens] = useState<TokenInfo[]>(initialTokens?.length ? initialTokens : FALLBACK_TOKENS);
@@ -120,13 +133,22 @@ export default function TradingPageClient({ initialTokens }: Props) {
           handleScale: true,
         });
 
+        // Real bullish (green) / bearish (red) candle colors, plus dynamic
+        // decimal precision so low-priced tokens don't show "0.00" on the
+        // right-hand price axis.
+        const priceFmt = getPriceFormat(selected!.price);
         const candleSeries = chart.addCandlestickSeries({
-          upColor: "#E2E8F0",
-          downColor: "#6B7280",
-          borderUpColor: "#E2E8F0",
-          borderDownColor: "#6B7280",
-          wickUpColor: "#E2E8F0",
-          wickDownColor: "#6B7280",
+          upColor: "#22C55E",
+          downColor: "#EF4444",
+          borderUpColor: "#22C55E",
+          borderDownColor: "#EF4444",
+          wickUpColor: "#22C55E",
+          wickDownColor: "#EF4444",
+          priceFormat: {
+            type: "price",
+            precision: priceFmt.precision,
+            minMove: priceFmt.minMove,
+          },
         });
 
         if (ohlcv.length > 0) {
@@ -140,7 +162,9 @@ export default function TradingPageClient({ initialTokens }: Props) {
           candleSeries.setData(data);
           chart.timeScale().fitContent();
         } else {
-          // Demo data fallback
+          // Genuine fallback only — e.g. a brand-new token with no trade
+          // history yet on BirdEye. (Most "mock data" reports were actually
+          // caused by an invalid OHLCV request param, now fixed in birdeye.ts.)
           const base = selected!.price || 0.01;
           const demoData = Array.from({ length: 60 }, (_, i) => {
             const t = Math.floor(Date.now() / 1000) - (59 - i) * 3600;
@@ -251,7 +275,7 @@ export default function TradingPageClient({ initialTokens }: Props) {
                     <div className="text-xs font-semibold text-chad-text truncate">{t.symbol}</div>
                     <div className="text-[10px] text-chad-muted truncate">{t.name}</div>
                   </div>
-                  <div className={`text-[10px] font-semibold ml-auto ${"text-gray-500"}`}>
+                  <div className={`text-[10px] font-semibold ml-auto ${getChangeColor(t.priceChange24h)}`}>
                     {formatChange(t.priceChange24h)}
                   </div>
                 </button>
@@ -288,7 +312,7 @@ export default function TradingPageClient({ initialTokens }: Props) {
               </div>
               <div className="text-right">
                 <div className="text-[10px] font-mono text-chad-text/80">{formatPrice(token.price)}</div>
-                <div className={`text-[10px] font-semibold ${"text-gray-500"}`}>
+                <div className={`text-[10px] font-semibold ${getChangeColor(token.priceChange24h)}`}>
                   {formatChange(token.priceChange24h)}
                 </div>
               </div>
@@ -312,7 +336,7 @@ export default function TradingPageClient({ initialTokens }: Props) {
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-black text-chad-text font-mono">{formatPrice(selected.price)}</span>
-                <span className={`text-sm font-bold px-2 py-0.5 rounded-lg ${"bg-gray-100 text-gray-500"}`}>
+                <span className={`text-sm font-bold px-2 py-0.5 rounded-lg ${getChangeBg(selected.priceChange24h)} ${getChangeColor(selected.priceChange24h)}`}>
                   {formatChange(selected.priceChange24h)}
                 </span>
               </div>
